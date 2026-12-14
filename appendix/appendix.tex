@@ -1,0 +1,145 @@
+\appendix
+\section{Baselines Details}
+\label{sec:baseline_details}
+
+For the GPT-5.5 comparison, TradingAgents, TradingGroup, and TradingTeam share the same backbone LLM, temperature, per-specialist prompts, and per-day data access budget summarized in Table~\ref{tab:controlled_setup}. In particular, no day-$t$ close price, day-$t$ realized return, day-$t$ high / low, day-$t$ news article, or day-$t$ macro release enters the prompt used to produce $p_t$, and the prompt never discloses the benchmark name, the ticker universe, or the test-window boundaries. These controls apply to the GPT-5.5 runs of these three systems in Tables~\ref{tab:tg},~\ref{tab:ta},~\ref{tab:ib},~\ref{tab:fc}, and~\ref{tab:sb}.
+
+\begin{table*}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l cc l l l l l@{}}
+\toprule
+Method & Backbone & Temp. & Prices (OHLCV) & News & Fundamentals & Macro / policy & Options-implied vol. \\
+\midrule
+TradingAgents & GPT-5.5 & $0$ & Close of $t-1$ & Before day $t$ & Last filing before $t$ & Last release before $t$ & Day $t-1$ snapshot \\
+TradingGroup  & GPT-5.5 & $0$ & Close of $t-1$ & Before day $t$ & Last filing before $t$ & Last release before $t$ & Day $t-1$ snapshot \\
+\textbf{TradingTeam} & GPT-5.5 & $0$ & Close of $t-1$ & Before day $t$ & Last filing before $t$ & Last release before $t$ & Day $t-1$ snapshot \\
+\bottomrule
+\end{tabular}
+\caption{Controlled setup shared by the GPT-5.5 runs of TradingAgents, TradingGroup, and TradingTeam. The table lists the model, decoding temperature, and input cutoffs for the decision $p_t$.}
+\label{tab:controlled_setup}
+\end{table*}\section{Introduction to Trading Metrics}
+
+The five benchmarks in the main text report a mix of \emph{return}, \emph{risk-adjusted return}, and \emph{risk} metrics. We briefly review each metric's definition and financial interpretation below.
+
+\textbf{Cumulative Return (CR, \%, $\uparrow$).} We follow each benchmark's own definition instead of imposing a single unified formula. On \emph{FINSABER} and \emph{InvestorBench}, CR is the portfolio-level percentage change from a fixed initial capital, $\mathrm{CR} = (V_T - V_0)/V_0 \times 100$. On \emph{FinCon}, CR is instead the sum of position-weighted daily log returns over the test window, i.e., $\mathrm{CR} = 100\sum_t \tfrac{p_t}{100}\, \log(P_{t+1}/P_t)$, where $p_t$ is the signed position at day $t$ (divided by $100$ to convert to a fractional exposure) and $P_t$ is the close price. \textbf{Signal-based CR (sig-CR, \%, $\uparrow$)} is reported by TA-Bench and equals the exponentiated sum of signal-weighted daily log returns, $\mathrm{sig\text{-}CR} = 100\!\left(\exp\!\left(\sum_t \tfrac{\hat{y}_t}{100}\,\log(P_{t+1}/P_t)\right) - 1\right)$, where $\hat{y}_t$ is the directional signal at day $t$ (again divided by $100$ to convert to a fractional exposure), measuring the pure directional accuracy of the signal without an execution overlay. \textbf{Total Return (RT, \%, $\uparrow$)} on StockBench is the final return of the whole 20-ticker portfolio evaluated by the benchmark's official protocol; it is a single portfolio-level number, not an average across individual tickers.
+
+\textbf{Sharpe Ratio (SR, $\uparrow$)} annualizes the ratio of mean daily excess return to its standard deviation and captures how much return the strategy earns per unit of \emph{total} volatility, so a higher SR indicates that gains are less noisy and thus more repeatable. \textbf{Sortino Ratio ($\uparrow$)} on StockBench replaces the standard deviation with the standard deviation of negative daily returns only, so it penalizes downside volatility and rewards strategies that keep drawdowns shallow while allowing upside variance.
+
+\textbf{Maximum Drawdown (MDD, \%, $\downarrow$)} is the largest peak-to-trough loss over the test window and captures the worst-case unrealized loss an investor would have to tolerate before recovery, so a small MDD indicates that the strategy avoids catastrophic drawdown episodes. Sign conventions for MDD vary across benchmarks (some report it as a signed drawdown, others as a positive loss magnitude), and each result table follows the convention of its source benchmark. \textbf{Annualized Volatility (AV, \%, $\downarrow$)} is the standard deviation of daily returns times $\sqrt{252}$ and measures the raw dispersion of the return stream, so excessive AV means the strategy is unstable regardless of profit sign. \textbf{Downside Deviation (\%, $\downarrow$)} is the standard deviation of \emph{negative} daily returns times $\sqrt{252}$, and unlike AV, downside deviation treats only losses as risk and is the denominator of the Sortino ratio.
+
+\section{Additional Analyses}
+
+\subsection{Contribution of IR Primitives}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}l cccccc@{}}
+\toprule
+Removed & FS & TA & IB & FC & SB & $\Delta_{\mathrm{avg}}$ \\
+\midrule
+Full IR & 57.2 & 33.0 & 54.2 & 68.6 & 4.77 & --- \\
+\midrule
+$-$ \texttt{sign\_agree} & 45.3 & 15.4 & 47.1 & 40.2 & 3.10 & $-13.3$ \\
+$-$ \texttt{earn\_guard} & 52.7 & 31.2 & 53.6 & 62.7 & 4.42 & $-2.6$ \\
+$-$ \texttt{exhaustion} & 51.6 & 29.3 & 51.0 & 57.9 & 4.55 & $-4.7$ \\
+$-$ \texttt{regime\_gate} & 53.8 & 30.4 & 52.5 & 55.2 & 4.31 & $-4.3$ \\
+$-$ \texttt{clamp} & 53.1 & 28.4 & 49.8 & 60.2 & 4.15 & $-4.4$ \\
+$-$ \texttt{trend\_lock} & 50.3 & 31.3 & 50.6 & 61.4 & 4.28 & $-4.0$ \\
+$-$ \texttt{weighted\_vote} & 54.5 & 32.0 & 53.1 & 65.3 & 4.60 & $-1.7$ \\
+\bottomrule
+\end{tabular}
+\caption{Leave-one-out ablation of seven representative IR primitives from the evolved primitive set. Each cell reports the primary metric per benchmark (CR for FS/IB/FC, sig-CR for TA, portfolio-level RT for SB). $\Delta_{\mathrm{avg}}$ is the average drop across the five benchmarks.}
+\label{tab:ir_ablation}
+\end{table}
+
+To evaluate the contribution of individual IR primitives, we conduct a leave-one-out ablation on seven representative primitives from the evolved IR $\mathcal{I}^{\star}$. As shown in Table~\ref{tab:ir_ablation}, \texttt{sign\_agree} carries the largest average drop and drops FinCon most sharply, while the remaining primitives contribute unevenly, with the largest drops falling on benchmarks whose test windows pack the most regime shifts and earnings cycles. The load is thus carried by a small universal core of \texttt{sign\_agree} and \texttt{clamp} together with a handful of scenario-specialized primitives, showing that a typed IR beats a monolithic aggregator for encoding financial aggregation logic.
+
+\subsection{Effect of Team Size}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{appendix/figures/team_size.pdf}
+\caption{Performance rises steeply from $k=1$ to $k=3$ and saturates by $k=4$--$5$ on all five benchmarks. The plateau starts earlier on TA-Bench and later on FinCon, consistent with the heterogeneity of each ticker universe.}
+\label{fig:teamsize}
+\end{figure}
+
+To evaluate the effect of team size, we constrain the instantiation function to emit teams of a fixed size $k \in \{1, 2, 3, 4, 5\}$ and rerun the pipeline. As shown in Figure~\ref{fig:teamsize}, performance rises steeply until $k=3$ and saturates by $k=4$--$5$ on every benchmark, with the plateau starting earlier on homogeneous ticker universes and later on heterogeneous ones. Adding specialists is thus valuable only up to coverage of the day's regime, and dynamic multi-agent instantiation captures this by picking a small subset of the pool instead of firing every specialist every day.
+
+\subsection{Effect of Evolution}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{appendix/figures/evolution.pdf}
+\caption{Agent pool $|\mathcal{A}|$ and IR primitive set $|\mathcal{I}|$ sizes on FinCon, plotted against the cumulative number of past trace days $\mathcal{T}_{1:t}$ that $f_{\mathrm{evolve}}$ has consumed.}
+\label{fig:evolution}
+\end{figure}
+
+To evaluate the behavior of $f_{\mathrm{evolve}}$, we track the sizes of the agent pool and the IR primitive set on FinCon (the longest test window at 171 trading days) as $f_{\mathrm{evolve}}$ consumes more past trace days $\mathcal{T}_{1:t}$. In Figure~\ref{fig:evolution}, the agent pool grows from 6 to 11 over the plotted period. The IR primitive set grows from 5 to 7 and stays at 7 in the last two observations. For example, an event detective is added after macro-event days are mis-served by the initial pool, and a sector-rotation specialist is added after intra-portfolio sub-regime confusion on FinCon.
+
+\subsection{Specialist Complementarity}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{appendix/figures/complement.pdf}
+\caption{Pearson correlation of daily magnitude outputs across the five most frequently instantiated specialists. Most pairs sit within $|r| < 0.5$, indicating complementary and not redundant behavior. The only high-magnitude pairs correspond to expected finance semantics, such as the alignment between Technical and Momentum and the opposition between Mean-Reversion and Momentum.}
+\label{fig:complement}
+\end{figure}
+
+To evaluate whether the team assembled by $f_{\mathrm{inst}}$ contains genuinely complementary specialists and not copies of a single strategy, we compute the pairwise Pearson correlation of daily magnitude outputs across the five most frequently instantiated specialists on the full test set. As shown in Figure~\ref{fig:complement}, most specialist pairs remain weakly correlated, and the few high-magnitude pairs correspond to expected finance semantics such as an alignment between Technical and Momentum and an opposition between Mean-Reversion and Momentum. Specialists in the same team thus contribute distinct views, closely mirroring the diverse experts a human financial team would assemble. This complementarity also explains why the \texttt{sign\_agree} primitive is the most load-bearing in Table~\ref{tab:ir_ablation}. With mostly uncorrelated specialists, directional consensus carries genuine information, which is precisely what the typed \texttt{sign\_agree} operator is built to extract.
+
+\subsection{Visualization of Daily Teams}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth,keepaspectratio]{appendix/figures/daily_dag.pdf}
+\caption{The team $G_t$ and program $\mathrm{Program}_t$ emitted by TradingTeam vary day-by-day across the StockBench MSFT test window. Each panel is one trading day, with the header showing date, close price, daily \% return, and the final position (top-right badge). Nodes fall into three semantic categories: \emph{Agent} (specialists instantiated by $f_{\mathrm{inst}}$, either initial or evolved), \emph{Programmatic Operator} (deterministic aggregators emitted by $f_{\mathrm{synth}}$), and \emph{Decision} (the Buy/Sell/Hold action read from the program's output node).}
+\label{fig:daily_dag}
+\end{figure*}
+
+To provide a per-day view of the dynamic-instantiation mechanism, we visualize every trading day of the StockBench MSFT test window in Figure~\ref{fig:daily_dag}, plotting the full \emph{Agent}, \emph{Programmatic Operator}, and \emph{Decision} nodes actually emitted on each of the 82 trading days. The panels show that both the instantiated team and the emitted program vary from day to day, so quiet days invoke a small team routed through a single operator, while volatile days scale up the team and insert additional operator nodes. The per-day variation observed in aggregate statistics (Figure~\ref{fig:regime_team}) thus also holds at the individual-trading-day level, confirming that both team composition and program structure are regenerated at every decision point instead of being reused across days.
+
+\subsection{Case Study}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{appendix/figures/case_tsla.pdf}
+\caption{TSLA on FinCon. Four decision points spanning an initial selloff, a rebound, a subsequent pullback, and a late-window re-entry. Each callout shows the specialists $f_{\mathrm{inst}}$ instantiates, the operators $f_{\mathrm{synth}}$ emits, and the resulting position $p_t$, with ending CR $+146.5\%$ vs.\ $+6.4\%$ Buy \& Hold.}
+\label{fig:case_tsla}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{appendix/figures/case_tsla_ib.pdf}
+\caption{GOOGL on TA-Bench. Four signal-level turning points over the test window. Momentum and technical specialists hold the signal at $+100$ through the January rally, \texttt{regime\_gate} at the late-Jan peak flips the signal fully from $+100$ to $-100$, \texttt{exhaustion} + mean-reversion two days later covers the short and flips back to $+100$, and \texttt{exhaustion} + \texttt{sign\_agree} at the February correction bottom re-enters $+100$ into the March recovery. Ending signal-based CR $+45.65\%$.}
+\label{fig:case_tsla_ib}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{appendix/figures/case_coin.pdf}
+\caption{NIO on FinCon. Four turning points where the program flips direction. TradingTeam captures $+181.0\%$ CR (vs.\ $-77.2\%$ Buy \& Hold) by shorting each down leg and going long at each recovery, using \texttt{sign\_agree}, \texttt{regime\_gate}, and \texttt{exhaustion} to trigger the flips.}
+\label{fig:case_coin}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{appendix/figures/case_nio_ib.pdf}
+\caption{NIO on InvestorBench. Four turning points on the Chinese-EV bubble and its subsequent correction. Sector-rotation + momentum drive the initial rally scale-in, \texttt{regime\_gate} + risk manager trim at the bubble peak, \texttt{exhaustion} + event detective trigger the bottom re-add, and volatility-threshold trims at the final recovery peak. Ending CR $+205.3\%$ vs.\ $+52.2\%$ Buy \& Hold.}
+\label{fig:case_nio_ib}
+\end{figure*}
+
+To provide a per-day view of how the three components interact on real trading days, we present four representative (ticker, benchmark) pairs from the test set (Figures~\ref{fig:case_tsla},~\ref{fig:case_tsla_ib},~\ref{fig:case_coin},~\ref{fig:case_nio_ib}), spanning three benchmarks with distinct action-space and regime-structure characteristics (FinCon, TA-Bench, InvestorBench).
+
+\textbf{TSLA on FinCon (Figure~\ref{fig:case_tsla}).}\quad Over a window that packs a major selloff, a Q1 rally, a spring pullback, and a late-window recovery, the turning points are triggered by a coordinated hand-off between the three components and not a single primitive. On Day 0, the test window opens from flat; a bearish consensus from macro, event, and risk specialists (from information through the prior close) routes through \texttt{sign\_agree}$(-)$ and \texttt{clamp}$(-100, 0)$ to open a $-70$ short, and the position ramps toward $-100$ over subsequent days to capture the \$241$\to$\$113 down leg. On Day 64, prior-day signals from event, mean-reversion, and momentum specialists route through \texttt{exhaustion} and \texttt{sign\_agree}$(+)$ to flip the position from $-100$ to $+100$; the day settles at \$113, which retrospectively marks the cycle bottom and launches the Q1 rally. On Day 100, the risk manager and volatility guard flag rising volatility (from information through the prior close) and \texttt{regime\_gate} trims the long from $+100$ to $+60$ ahead of the March pullback. On Day 156, momentum and technical specialists concur under \texttt{trend\_lock} and TradingTeam rebuilds the long from $+55$ to $+100$ into the rally that carries the price from \$180 to \$244. Each transition is thus produced by a specific $(G_t, \mathrm{Program}_t)$ pair whose composition changes with the regime, and dynamic multi-agent instantiation and typed operator aggregation act together as the trigger.
+
+\textbf{GOOGL on TA-Bench (Figure~\ref{fig:case_tsla_ib}).}\quad On the signal-trading window that contains an early rally, a peak pullback, and a subsequent correction, TradingTeam emits a directional signal that flips fully at each regime shift. On Day 10, momentum and technical specialists concur under \texttt{trend\_lock} and hold the signal at $+100$; the day settles at \$141 in the ongoing January rally. On Day 19, prior-day volatility spikes bring in the risk manager and \texttt{regime\_gate} flips the signal from $+100$ to $-100$; the day settles at \$151, which retrospectively marks the late-January peak. On Day 21, \texttt{exhaustion} together with mean-reversion fires (from information through Day 20's close) and \texttt{sign\_agree}$(+)$ flips the signal back to $+100$; the day settles at \$141. On Day 42, the same primitive combination fires and swings the signal from $-100$ to $+100$; the day settles at \$133, which retrospectively marks the February correction low, and TradingTeam rides the recovery into March. Every polarity change is realized by a typed operator on inspectable intermediate values, showing that the mechanism generalizes from prolonged selloffs on FinCon TSLA to sharp pullback-and-recovery dynamics on a shorter window.
+
+\textbf{NIO on FinCon (Figure~\ref{fig:case_coin}).}\quad On FinCon, NIO trends down through most of the window and Buy \& Hold under the benchmark's execution protocol returns $-77.2\%$, so directional accuracy matters more than exposure sizing. TradingTeam's program flips direction at each major regime shift. On Day 20, sector-rotation, event-detective, momentum, and mean-reversion specialists concur under \texttt{exhaustion} and \texttt{sign\_agree}$(+)$ to flip from $-100$ to $+100$; the day settles at \$9.49 in the FTX-panic aftermath. On Day 87, macro and volatility specialists concur under \texttt{regime\_gate} and \texttt{sign\_agree}$(-)$ to flip from $+73$ to $-100$; the day settles at \$10.47 and TradingTeam captures the ensuing \$10.5$\to$\$8.5 leg. On Day 107, mean-reversion and event-detective specialists fire under \texttt{exhaustion} and flip from $-100$ to $+100$; the day settles at \$8.51 as the March rebound begins. On Day 134, volatility and macro specialists concur under \texttt{regime\_gate} and flip back from $+100$ to $-100$; the day settles at \$8.79 and TradingTeam captures the late-window down leg. The resulting $+181.0\%$ CR shows that under a benchmark that rewards direction and not passive exposure, the typed program layer synthesizes a bidirectional strategy that turns a large negative Buy \& Hold outcome into a large positive return.
+
+\textbf{NIO on InvestorBench (Figure~\ref{fig:case_nio_ib}).}\quad Over the 150-day window on InvestorBench, TradingTeam manages NIO's long-only position through the Chinese-EV rally, the November peak, the December correction, and the April recovery. On Day 16, sector-rotation and momentum specialists concur under \texttt{sign\_agree}$(+)$ (from information through Day 15's close) and open a full $+100$ long from flat; the day settles at \$27 in the Chinese-EV rally. On Day 37, \texttt{regime\_gate} together with the risk manager triggers a Sell that trims from $+100$ to $+60$; the day settles at \$55, which retrospectively marks the November peak. On Day 60, \texttt{exhaustion} and mean-reversion fire and open a fresh $+100$ long from flat; the day settles at \$44 as the December correction bottoms. On Day 141, volatility and risk specialists concur under \texttt{regime\_gate} and TradingTeam trims from $+100$ to $0$; the day settles at \$43 ahead of the May consolidation. The three-tier pipeline of specialist agents, typed operators, and a final decision thus applies unchanged to a highly heterogeneous ticker under a restricted long-only action space, showing that the mechanism scales down to conservative protocols without any modification.
+
+Across these four cases, every action taken by TradingTeam is a typed operator output that traces back to the specialist and primitive that produced it. The intermediate values ($s_t$, $G_t$, $\mathrm{Program}_t$, $p_t$) can be inspected at each step, giving daily trading decisions a three-tier structure of specialists, typed operators, and a final decision.
