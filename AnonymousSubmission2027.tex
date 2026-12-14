@@ -1,0 +1,610 @@
+\documentclass[letterpaper]{article} % DO NOT CHANGE THIS
+\usepackage{aaai2027}  % DO NOT CHANGE THIS
+\usepackage[hyphens]{url}  % DO NOT CHANGE THIS
+\usepackage{graphicx} % DO NOT CHANGE THIS
+\urlstyle{rm} % DO NOT CHANGE THIS
+\def\UrlFont{\rm}  % DO NOT CHANGE THIS
+\usepackage{natbib}  % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\usepackage{caption} % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\frenchspacing  % DO NOT CHANGE THIS
+
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{enumitem}
+\usepackage{placeins}
+
+\usepackage{newfloat}
+\usepackage{listings}
+\DeclareCaptionStyle{ruled}{labelfont=normalfont,labelsep=colon,strut=off}
+\lstset{%
+	basicstyle={\footnotesize\ttfamily},
+	numbers=left,numberstyle=\footnotesize,xleftmargin=2em,
+	aboveskip=0pt,belowskip=0pt,
+	showstringspaces=false,tabsize=2,breaklines=true}
+\floatstyle{ruled}
+\newfloat{listing}{tb}{lst}{}
+\floatname{listing}{Listing}
+
+\usepackage{booktabs}
+
+\pdfinfo{
+/TemplateVersion (2027.1)
+}
+
+\setcounter{secnumdepth}{0}
+
+\title{TradingTeam: Programmatic Multi-Agent Orchestration for\\ Financial Decision Making}
+\author{
+    Shaolei Zhang\textsuperscript{\rm 1}, Shiqi Meng\textsuperscript{\rm 1}, Ju Fan\textsuperscript{\rm 1}\corresponding
+}
+\affiliations{
+    \textsuperscript{\rm 1}Renmin University of China\\
+    zhangshaolei98@ruc.edu.cn, mengshiqi147258@ruc.edu.cn, fanj@ruc.edu.cn
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Autonomous financial trading aims to make market-informed decisions that generate returns, imposing two competing requirements on large language model (LLM)-based agents: adapting to the \emph{external market dynamism} of each trading day while preserving \emph{internal logic fidelity} in how specialist analyses are combined. Existing methods either rely on predefined workflows, which limits their adaptability to dynamic market conditions, or employ flexible multi-agent frameworks that lack explicit financial collaboration logic. In this paper, inspired by how human financial teams reach daily decisions, we propose \emph{TradingTeam}, a multi-agent trading system that jointly addresses external market dynamism and internal logic fidelity through dynamic multi-agent instantiation and programmatic orchestration over a financial intermediate representation (IR). Specifically, at each decision point, a meta agent first instantiates a team of specialists tailored to the current market state from a shared agent pool. An orchestration agent then generates an executable program in the financial IR, whose nodes interleave agent invocations with deterministic operator primitives that encode explicit financial aggregation logic. To keep pace with evolving market conditions, we further introduce a reflection agent that continually updates both the agent pool and the IR primitives based on prior decisions and subsequent market movements. In this way, TradingTeam enables a multi-agent system to emulate how a human financial team dynamically organizes specialists and coordinates their analyses to reach daily trading decisions. Experiments on five widely used trading benchmarks demonstrate that TradingTeam outperforms existing multi-agent trading systems, highlighting its potential for autonomous financial trading\footnote{Code: \url{https://github.com/ruc-datalab/TradingTeam}.}
+\end{abstract}
+
+
+\section{Introduction}
+\label{sec:intro}
+
+Large language model (LLM)-based agents have demonstrated remarkable capabilities in long-horizon decision-making~\citep{gpt4,deepseekr1}, opening a new paradigm for automating complex domains that have traditionally resisted automation. Financial trading is one such domain. Recent LLM-based trading agents~\citep{yu2024finmem,zhang2024finagent,xiao2024tradingagents} synthesize information from diverse sources to make financial decisions, demonstrating their potential to advance toward autonomous financial trading.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{Figures/ill.pdf}
+\caption{TradingTeam is a multi-agent trading system built upon
+dynamic instantiation and programmatic orchestration.}
+\label{fig:ill}
+\end{figure}
+
+However, achieving strong performance with LLM-based trading systems remains fundamentally challenging~\citep{ding2024llmfinsurvey}, because financial trading imposes two seemingly conflicting requirements, namely \emph{external market dynamism} and \emph{internal logic fidelity}. We use \emph{internal logic fidelity} to denote the extent to which specialist analyses are aggregated through explicit, inspectable, and reproducible financial logic instead of unconstrained language-based fusion. On the one hand, each trading day presents a distinct mix of market trends, reversals, macroeconomic announcements, and idiosyncratic catalysts, so a static system cannot handle all possible conditions effectively. On the other hand, financial decisions should follow a stable and inspectable aggregation logic instead of relying on unconstrained language-based fusion, and unconstrained autonomous behavior can easily produce anomalous or logic-inconsistent actions. As illustrated in Figure~\ref{fig:ill}, an ideal LLM-based trading agent must therefore reorganize its reasoning process according to the prevailing market state while keeping every aggregated decision consistent with the prescribed financial logic.
+
+
+
+
+Existing LLM-based trading systems can be broadly categorized into \emph{single-agent workflows} and \emph{multi-agent frameworks}. Single-agent workflows~\citep{yu2024finmem,zhang2024finagent,yang2024finrobot} augment a single LLM with memory and tool-use capabilities to generate trading decisions through a fixed sequential pipeline. Although such workflows are relatively interpretable, they remain confined to a single interaction structure and cannot dynamically reallocate reasoning resources as market conditions change. Multi-agent frameworks~\citep{xiao2024tradingagents,yu2024fincon,li2025finsaber,li2025hedgeagents,zhang2024stockagent} assemble multiple specialist agents that debate, collaborate, or vote before issuing a trading decision. While these systems can incorporate more diverse perspectives, their collaboration is either restricted by a predefined workflow that does not adapt to the current market state or delegated to fully autonomous coordination, whose excessive flexibility makes the underlying financial aggregation logic implicit and hard to inspect. Consequently, neither paradigm simultaneously addresses external market dynamism and internal logic fidelity. A trading-agent system capable of reconciling these two requirements is therefore still lacking.
+
+In this paper, we aim to build a multi-agent trading system that jointly addresses external market dynamism and internal logic fidelity. Real-world financial teams naturally reconcile these two requirements by dynamically assembling a subset of analysts for each stock and coordinating their analyses according to explicit financial logic before reaching a final decision~\citep{xiao2024tradingagents,yu2024fincon,li2025hedgeagents}. Inspired by human financial teams, we propose \textbf{TradingTeam}, a multi-agent trading system built upon dynamic multi-agent instantiation and programmatic orchestration. As shown in Figure~\ref{fig:ill}, at each decision point, a \emph{meta agent} instantiates a temporary team of specialists from a shared agent pool, tailoring the team composition to the current market state. Given the instantiated team, an \emph{orchestration agent} then generates an executable \emph{program} defined with a financial intermediate representation (IR), in which each node corresponds to either an agent invocation or a deterministic operator primitive. This program encodes how specialist analyses are combined and aggregated, making the financial aggregation logic explicit and executable. Beyond dynamic multi-agent instantiation and programmatic orchestration, we further introduce a \emph{reflection agent} that continually refines both the agent pool and the IR primitives based on execution traces. This mechanism allows the catalog of specialists and the encoded financial logic to evolve in response to the market conditions encountered by the system. In this way, TradingTeam can emulate how a human financial team reaches daily trading decisions, dynamically adapting its reasoning structure to external market conditions while preserving the internal logic fidelity of how those reasoning outputs are combined. Experiments on five financial benchmarks, i.e., FINSABER, TA-Bench, InvestorBench, FinCon, and StockBench, show that TradingTeam outperforms the previous multi-agent trading system baselines. Further analysis demonstrates the effectiveness of the proposed method.
+
+
+\section{Related Work}
+
+Existing LLM-based trading agents can be categorized into \emph{single-agent workflows} and \emph{multi-agent frameworks}.
+
+\textbf{Single-Agent Workflows for Trading.}\quad Early efforts wrap a single LLM with memory, tool use, and prompting patterns~\citep{yao2023react,wei2022cot} along a fixed pipeline. Representative systems~\citep{yu2024finmem,zhang2024finagent,yang2024finrobot,wang2023alphagpt} add capabilities such as layered financial memory, multimodal inputs, tool augmentation, or interactive human-AI analyst coordination on top of a single LLM. Overall, single-agent workflows commit to one interaction structure at design time and cannot reallocate reasoning when the market state changes.
+
+\textbf{Multi-Agent Frameworks for Trading.}\quad More recent work assembles specialist agents that debate, collaborate, or vote before a position is set. TradingAgents~\citep{xiao2024tradingagents} defines analyst, researcher, trader, and risk-manager roles that debate before a trade. FinCon~\citep{yu2024fincon} adds a manager-analyst hierarchy with conceptual verbal reinforcement, TradingGroup~\citep{tian2025tradinggroup} introduces self-reflection and data-synthesis coordination among specialists, and FINSABER~\citep{li2025finsaber} systematically evaluates such multi-agent trading pipelines under a long-run market protocol. TradExpert~\citep{ding2024tradexpert} routes a mixture of expert LLMs through a dispatcher, HedgeAgents~\citep{li2025hedgeagents} coordinate specialists under a balanced-aware protocol, and StockAgent~\citep{zhang2024stockagent} simulates multi-agent trading in a market-like environment. Beyond finance, general multi-agent frameworks such as AutoGen~\citep{wu2023autogen}, MetaGPT~\citep{hong2024metagpt}, and CAMEL~\citep{li2023camel} inspire much of this design. Although these systems produce more diverse views, their aggregation is language-mediated and delegated to another LLM, which makes the underlying financial aggregation logic implicit and hard to inspect.
+
+Despite these advances, neither paradigm reconciles external market dynamism with internal logic fidelity. In contrast, TradingTeam is the first to introduce dynamic multi-agent instantiation together with programmatic orchestration, jointly addressing external market dynamism and internal logic fidelity in a way that mirrors how a real-world financial team reaches daily trading decisions.
+
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/model.pdf}
+\caption{Overview of TradingTeam, comprising \emph{Dynamic Multi-Agent Instantiation} (top-left), \emph{Programmatic Multi-Agent Orchestration} (top-right), and \emph{Reflection-Based Evolution} (bottom).}
+\label{fig:overview}
+\end{figure*}
+
+
+\section{TradingTeam}
+
+In this section, we introduce TradingTeam, a multi-agent trading system inspired by human financial teams that jointly addresses external market dynamism and internal logic fidelity. As illustrated in Figure~\ref{fig:overview}, at each decision point $t$, TradingTeam reads the market state $s_t$ of a given ticker and emits a directional position $p_t$ through three coupled components: \emph{dynamic multi-agent instantiation}, \emph{programmatic orchestration}, and \emph{reflection-based evolution}, detailed below.
+
+
+\subsection{Dynamic Multi-Agent Instantiation}
+\label{ssec:instantiation}
+
+A fixed team over-covers quiet sessions and under-covers catalyst-rich ones, while a purely language-driven choice of team composition leaves no inspectable record of which specialists were assembled and why. TradingTeam therefore maintains an \emph{agent pool} $\mathcal{A}$ of role-scoped specialists covering complementary aspects of daily market analysis, and delegates instantiation to a meta agent $f_{\mathrm{inst}}$ that reads the market state $s_t$ and emits a directed acyclic graph over a subset of the pool at every decision point:
+\begin{gather}
+    G_t = f_{\mathrm{inst}}(s_t, \mathcal{A}),
+\end{gather}
+where $\mathcal{A}_t \subseteq \mathcal{A}$ is the instantiated team and the edges of $G_t$ encode the upstream-to-downstream \emph{analysis dependencies} among specialists (i.e., which specialist's output is consumed as context by which other specialist). $G_t$ therefore captures team composition and the flow of information among specialists, and leaves the aggregation of specialist outputs to the orchestration stage below. Because $G_t$ is regenerated from $s_t$ at every decision point, the team composition adapts to the day, so a session dominated by macro news assembles a different team than a session dominated by single-stock earnings. Emitting $G_t$ as structured data instead of a fixed control flow also lets the same executor handle any subset of $\mathcal{A}$ without code changes, so team composition itself becomes an input-driven decision auditable from the emitted graph.
+
+
+\subsection{Programmatic Multi-Agent Orchestration}
+\label{ssec:orchestration}
+
+Prior multi-agent trading systems~\citep{xiao2024tradingagents,yu2024fincon} delegate specialist aggregation to another LLM (a fusion agent or chat moderator), so intermediate outputs never enter checkable numerical computation and the underlying aggregation logic remains implicit and hard to inspect, breaking \emph{internal logic fidelity}. To promote internal logic fidelity, TradingTeam recasts multi-agent orchestration as \emph{program generation with a financial intermediate representation (IR)}. The IR is designed so that financial aggregation logic, such as bounded-range clamping, regime gating, directional consensus, and exhaustion attenuation, is lifted into typed operator primitives, and every specialist output flows through this deterministic operator layer instead of a fusion prompt. The \emph{orchestration agent} generates an executable program at every decision point, and its typed operators ensure that identical inputs and primitives produce identical decisions.
+
+\textbf{Program Generation with the Financial IR.}\quad Given the dependency graph $G_t$, the \emph{orchestration agent} $f_{\mathrm{synth}}$ generates an executable program $\mathrm{Program}_t = (\mathcal{V}_t, \mathcal{D}_t)$ that turns $G_t$ into a computable pipeline. $\mathcal{V}_t$ is a set of nodes, each either an agent invocation for some $a \in \mathcal{A}_t$ or a deterministic operator drawn from the IR primitive set $\mathcal{I}$, and $\mathcal{D}_t$ is a set of data-flow edges carrying typed intermediate values, with one distinguished output node whose value is the final position. The agent-to-agent edges of $\mathrm{Program}_t$ inherit the analysis dependencies of $G_t$, and $f_{\mathrm{synth}}$ inserts operator nodes together with the edges that route specialist outputs through those operators. $G_t$ therefore specifies who collaborates with whom, while $\mathrm{Program}_t$ specifies how their outputs are combined into an executable decision. The orchestration agent generates:
+\begin{gather}
+    \mathrm{Program}_t = f_{\mathrm{synth}}(G_t, s_t, \mathcal{I}).
+\end{gather}
+
+\textbf{Agent Node.}\quad An agent node instantiates an LLM call for a specialist $a \in \mathcal{A}_t$ with a role-scoped prompt $\mathcal{C}_a$ conditioned on $s_t$ and an upstream summary $\mathbf{u}_a$ obtained from the parents of $a$ in $\mathcal{D}_t$, and returns a structured triple with signal magnitude $\mu_a$, confidence $c_a \in [0,1]$, and regime tag $r_a \in \mathcal{R}$ where $\mathcal{R}$ is a finite set of qualitative regime labels (e.g., \emph{trend}, \emph{chop}, \emph{catalyst}):
+\begin{gather}
+    (\mu_a, c_a, r_a) = f_{\mathrm{agent}}(a, s_t, \mathcal{C}_a, \mathbf{u}_a).
+\end{gather}
+The typed triple $(\mu_a, c_a, r_a)$ can be consumed downstream by another agent node or by an operator node.
+
+\textbf{Operator Node.}\quad An operator node applies a primitive $o \in \mathcal{I}$ to typed intermediate values $h_1, \ldots, h_k$ from its $k$ upstream nodes (either agent triples or previous operator outputs), returning a new typed value $h_{\mathrm{out}}$. Upstream values enter in a fixed order and each carries a declared role (e.g., \emph{signal}, \emph{confidence}, \emph{regime}), so that non-commutative primitives such as \texttt{regime\_gate} or \texttt{exhaustion} can distinguish their inputs:
+\begin{gather}
+    h_{\mathrm{out}} = f_{\mathrm{op}}(o, (h_1, \ldots, h_k)).
+\end{gather}
+The initial IR $\mathcal{I}^{(0)}$ contains a compact set of general-purpose primitives that encode widely applicable financial aggregation logic, so that internal logic fidelity is realized directly at the operator layer instead of being negotiated inside another LLM. The concrete catalog and its ablation are reported in the Experiments.
+
+\textbf{Program Execution.}\quad Given $\mathrm{Program}_t$, execution proceeds by topological order on $\mathcal{D}_t$, with agent nodes running LLM calls in parallel where dependencies allow and operator nodes firing once their upstream values are available. The final position is read from the output node:
+\begin{gather}
+    p_t = f_{\mathrm{exec}}(\mathrm{Program}_t).
+\end{gather}
+Owing to the typed IR and deterministic operator layer, TradingTeam realizes \emph{internal logic fidelity} in two concrete ways. First, the emitted $\mathrm{Program}_t$ makes the aggregation rules explicit and inspectable, so financial aggregation logic (e.g., bounded-range clamping, regime gating) is enforced at the operator layer instead of inside a fusion prompt. Second, specialist outputs enter deterministic numerical computation composed by typed operators, so given identical inputs the same primitives always produce the same decision.
+
+
+\subsection{Reflection-Based Evolution}
+\label{ssec:evolve}
+
+To keep the encoded financial logic aligned with new market conditions, TradingTeam refines both the agent pool $\mathcal{A}$ and the IR primitive set $\mathcal{I}$ \emph{online} from completed execution traces. At each decision point $t$, $\mathrm{Program}_t$ uses the current $(\mathcal{A}, \mathcal{I})$. Given the program and specialist outputs, its operator layer executes deterministically.
+
+At decision point $t$, the pipeline logs the emitted team $G_t$, program $\mathrm{Program}_t$, agent outputs, and final position $p_t$. It completes the trace $\tau_t$ once the realized outcome $y_t$ is available. Given the completed traces $\mathcal{T}_{1:t}$, $f_{\mathrm{evolve}}$ proposes an updated pool and primitive set:
+\begin{gather}
+    (\mathcal{A}', \mathcal{I}') = f_{\mathrm{evolve}}(\mathcal{T}_{1:t}, \mathcal{A}, \mathcal{I}),
+\end{gather}
+which are used only for subsequent decisions whose information cutoff is at or after the realization of every outcome used in the update. As a reflection agent, $f_{\mathrm{evolve}}$ compares each past decision against the market movements that followed and returns three kinds of updates: introducing a new specialist to close an identified coverage gap, retiring a specialist whose outputs are consistently redundant with another, and introducing a new IR primitive whose typed logic captures a financial pattern surfaced by the trace. Each new primitive introduces new typed logic, e.g., \texttt{earn\_guard} attenuates positions on earnings-window days, \texttt{catalyst\_adjust} biases the aggregate on catalyst-day signals, and \texttt{risk\_consensus} suppresses the signal when risk-oriented specialists disagree with the majority. Every candidate update is admitted only if it typechecks against $\mathcal{I}$, preserves the operator-level invariants under a rolling-window replay of the most recent past days, and yields a non-negative marginal return on that replay. Otherwise, $(\mathcal{A}, \mathcal{I})$ is retained.
+
+Over time, the agent pool acquires specialists that close recurring coverage gaps, and the IR grows domain-specific primitives whose typed semantics capture financial patterns learned from past traces.
+
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/nav.pdf}
+\caption{Return trajectories on the five benchmarks. The final points use the corresponding results from the main tables. TradingTeam, TradingAgents, and TradingGroup share the same GPT-5.5 backbone.}
+\label{fig:nav}
+\end{figure*}
+
+
+\begin{table*}[!t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.8pt}
+\begin{tabular}{@{}ll cccc cccc cccc cccc cccc@{}}
+\toprule
+& & \multicolumn{4}{c}{TSLA} & \multicolumn{4}{c}{NFLX} & \multicolumn{4}{c}{AMZN} & \multicolumn{4}{c}{MSFT} & \multicolumn{4}{c}{COIN} \\
+\cmidrule(lr){3-6} \cmidrule(lr){7-10} \cmidrule(lr){11-14} \cmidrule(lr){15-18} \cmidrule(lr){19-22}
+Type & Methods & SR$\uparrow$ & CR$\uparrow$ & MDD & AV$\downarrow$ & SR$\uparrow$ & CR$\uparrow$ & MDD & AV$\downarrow$ & SR$\uparrow$ & CR$\uparrow$ & MDD & AV$\downarrow$ & SR$\uparrow$ & CR$\uparrow$ & MDD & AV$\downarrow$ & SR$\uparrow$ & CR$\uparrow$ & MDD & AV$\downarrow$ \\
+\midrule
+Rule & Buy \& Hold & -0.34 & -20.5 & -52.7 & 55.9 & 1.33 & 43.1 & -20.2 & 41.5 & -0.46 & -13.2 & -31.5 & 35.6 & 0.97 & 21.2 & -14.2 & 28.3 & 0.17 & -12.7 & -54.4 & 86.7 \\
+Rule & SMA Cross & -0.29 & -5.5 & -18.5 & 38.6 & -1.02 & -8.3 & -15.9 & 20.5 & -0.42 & -4.4 & -18.9 & 27.1 & 1.51 & 18.3 & -8.7 & 20.8 & -0.37 & -21.3 & -48.6 & 59.9 \\
+Rule & WMA Cross & 0.21 & 3.7 & -18.5 & 42.1 & -0.80 & -6.0 & -14.3 & 19.8 & -0.56 & -6.1 & -21.0 & 26.8 & 1.33 & 16.6 & -8.9 & 21.5 & 0.25 & 1.3 & -38.8 & 55.8 \\
+Rule & ATR Band & -0.59 & -19.1 & -39.6 & 42.2 & 0.15 & 3.0 & -12.2 & 19.3 & 0.62 & 11.0 & -15.8 & 23.3 & 1.04 & 13.0 & -7.7 & 15.0 & 0.93 & 25.2 & -22.9 & 38.7 \\
+Rule & Bollinger & -0.77 & -24.7 & -44.7 & 45.4 & -0.56 & -5.0 & -13.2 & 16.8 & -0.40 & -7.1 & -20.6 & 26.6 & 2.12 & 31.6 & -3.5 & 18.2 & -0.80 & -24.4 & -40.7 & 43.9 \\
+Rule & Turn of Month & 0.22 & 3.6 & -11.6 & 31.0 & 0.56 & 8.4 & -10.6 & 17.2 & -0.04 & 0.0 & -14.9 & 20.7 & -0.03 & 1.0 & -12.0 & 15.1 & 0.71 & 21.2 & -21.5 & 49.4 \\
+ML & ARIMA & 0.60 & 15.0 & -24.4 & 41.4 & 1.16 & 23.8 & -15.0 & 25.7 & -0.23 & -4.8 & -20.0 & 26.9 & 2.25 & 44.8 & -7.1 & 22.6 & --- & --- & --- & --- \\
+ML & XGBoost & 0.33 & 6.2 & -35.4 & 37.7 & 0.77 & 10.1 & -11.2 & 14.9 & 1.96 & 42.5 & -8.8 & 25.1 & 0.90 & 12.7 & -10.7 & 16.7 & 1.52 & 84.3 & -31.9 & 68.7 \\
+ML & A2C & -0.20 & -15.9 & -52.6 & 56.2 & 1.26 & 36.8 & -20.4 & 37.5 & -0.09 & -3.3 & -24.0 & 30.9 & 1.17 & 24.8 & -13.4 & 26.7 & --- & --- & --- & --- \\
+ML & SAC & -0.32 & -20.6 & -53.6 & 57.7 & 1.32 & 42.9 & -20.1 & 41.4 & -0.44 & -13.2 & -32.1 & 36.5 & 1.00 & 22.3 & -14.5 & 28.9 & 0.18 & -13.0 & -55.5 & 89.4 \\
+ML & TD3 & -0.34 & -20.4 & -52.6 & 55.9 & 1.32 & 42.9 & -20.1 & 41.4 & -0.44 & -13.2 & -32.1 & 36.5 & 0.97 & 21.0 & -14.1 & 28.1 & 0.18 & -13.0 & -55.5 & 89.4 \\
+LLM & FinMem & 0.93 & 19.9 & -30.1 & 48.6 & 1.70 & 32.5 & -13.0 & 34.8 & 0.30 & 2.8 & -2.7 & 10.2 & -0.55 & -7.1 & -14.6 & 26.0 & -0.58 & -31.7 & -48.0 & 81.2 \\
+LLM & FinAgent & 1.20 & 27.4 & -20.3 & 46.7 & 1.17 & 25.7 & -14.7 & 45.2 & 0.33 & 4.3 & -17.9 & 29.5 & 0.36 & 4.8 & -16.5 & 27.9 & 0.56 & 3.2 & -54.6 & 109.4 \\
+LLM & TradingGroup & 1.40 & 25.7 & -15.3 & 34.8 & 1.28 & 20.5 & -15.0 & 30.1 & 3.86 & 40.5 & -2.1 & 17.2 & 1.66 & 20.3 & -9.9 & 22.0 & 2.05 & 70.6 & -21.5 & 58.4 \\
+LLM & TradingAgents (GPT-5.5) & 0.33 & 5.1 & -14.2 & 24.3 & 1.19 & 18.3 & -12.3 & 24.2 & -0.64 & -4.2 & -15.3 & 18.7 & 0.72 & 8.3 & -5.9 & 16.7 & 0.83 & 22.4 & -32.1 & 47.8 \\
+LLM & TradingGroup (GPT-5.5) & 1.63 & 28.3 & -13.7 & 32.8 & 1.42 & 22.8 & -13.4 & 28.6 & 4.12 & 42.7 & -1.8 & 15.3 & 1.87 & 22.6 & -8.7 & 20.3 & 2.24 & 72.4 & -19.7 & 55.2 \\
+\midrule
+LLM & \textbf{TradingTeam (GPT-5.5)} & \textbf{2.85} & \textbf{55.5} & -11.4 & 30.5 & \textbf{2.45} & \textbf{58.2} & -8.8 & 34.5 & \textbf{4.55} & \textbf{48.5} & -1.5 & 14.5 & \textbf{2.10} & \textbf{35.2} & -7.5 & 18.5 & \textbf{2.85} & \textbf{88.5} & -17.5 & 51.5 \\
+\bottomrule
+\end{tabular}
+\caption{Performance on FINSABER. Best SR and CR per ticker column among LLM-based methods are in \textbf{bold}.}
+\label{tab:tg}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}ll ccc ccc ccc ccc@{}}
+\toprule
+& & \multicolumn{3}{c}{AAPL} & \multicolumn{3}{c}{GOOGL} & \multicolumn{3}{c}{AMZN} & \multicolumn{3}{c}{Avg} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}\cmidrule(lr){12-14}
+Type & Methods & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD \\
+\midrule
+Rule & Buy \& Hold & -5.23 & -1.29 & 11.90 & 7.78 & 1.35 & 13.04 & 17.10 & 3.53 & 3.80 & 6.55 & 1.20 & 9.58 \\
+Rule & MACD & -1.49 & -0.81 & 4.53 & 6.20 & 2.31 & 1.22 & --- & --- & --- & 2.35 & 0.75 & 2.88 \\
+Rule & KDJ \& RSI & 2.05 & 1.64 & 1.09 & 0.40 & 0.02 & 1.58 & -0.77 & -2.25 & 1.08 & 0.56 & -0.20 & 1.25 \\
+Rule & ZMR & 0.57 & 0.17 & 0.86 & -0.58 & 2.12 & 2.34 & -0.77 & -2.45 & 0.82 & -0.26 & -0.05 & 1.34 \\
+Rule & SMA & -3.20 & -1.72 & 3.67 & 6.23 & 2.12 & 2.34 & 11.01 & 2.22 & 3.97 & 4.68 & 0.87 & 3.33 \\
+LLM & TradingAgents & 26.62 & 8.21 & 0.91 & 24.36 & 6.39 & 1.69 & 23.21 & 5.60 & 2.11 & 24.73 & 6.73 & 1.57 \\
+LLM & TradingAgents (GPT-5.5) & -0.70 & -1.31 & 2.68 & -0.48 & -0.94 & 4.25 & 1.92 & 0.83 & 1.81 & 0.25 & -0.47 & 2.91 \\
+LLM & TradingGroup (GPT-5.5) & 3.65 & 0.85 & 3.59 & 12.85 & 2.40 & 8.26 & 21.55 & 3.42 & 4.22 & 12.68 & 2.22 & 5.36 \\
+\midrule
+LLM & \textbf{TradingTeam (GPT-5.5)} & \textbf{27.85} & 2.85 & 5.41 & \textbf{45.65} & 5.79 & 5.69 & \textbf{25.50} & 3.20 & 4.22 & \textbf{33.00} & 3.95 & 5.11 \\
+\bottomrule
+\end{tabular}
+\caption{Performance on TA-Bench. CR denotes signal-based CR for the GPT-5.5 runs. The other rows retain the CR reported by TradingAgents~\citep{xiao2024tradingagents}. The largest reported CR in each column is in \textbf{bold}.}
+\label{tab:ta}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{0.6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l cccc cccc cccc cccc cccc cccc cccc@{}}
+\toprule
+& \multicolumn{4}{c}{MSFT} & \multicolumn{4}{c}{JNJ} & \multicolumn{4}{c}{UVV} & \multicolumn{4}{c}{HON} & \multicolumn{4}{c}{TSLA} & \multicolumn{4}{c}{AAPL} & \multicolumn{4}{c}{NIO} \\
+\cmidrule(lr){2-5} \cmidrule(lr){6-9} \cmidrule(lr){10-13} \cmidrule(lr){14-17} \cmidrule(lr){18-21} \cmidrule(lr){22-25} \cmidrule(lr){26-29}
+Methods & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & AV$\downarrow$ & MDD \\
+\midrule
+Buy \& Hold & 15.3 & 1.04 & 25.0 & 9.4 & 13.9 & 1.34 & 17.5 & 9.8 & 36.6 & 2.11 & 29.3 & 15.4 & 33.3 & 2.35 & 24.0 & 9.2 & 39.2 & 0.87 & 75.9 & 38.0 & 10.8 & 0.47 & 39.0 & 19.1 & 52.2 & 0.86 & 107.2 & 47.8 \\
+Palmyra-Fin-70B & 14.7 & 0.90 & 27.5 & 9.4 & 5.7 & 0.45 & 19.3 & 9.4 & 37.9 & 2.04 & 31.2 & 16.0 & 20.0 & 1.46 & 23.0 & 6.8 & -6.7 & -0.22 & 50.4 & 25.8 & 8.6 & 0.37 & 38.9 & 25.5 & -3.3 & -0.06 & 101.7 & 58.4 \\
+GPT-o1-preview & 17.2 & 0.96 & 30.0 & 9.4 & 13.6 & 1.09 & 20.9 & 9.8 & \textbf{41.5} & \textbf{2.15} & 32.5 & 9.6 & 13.2 & 0.78 & 28.5 & 11.6 & 34.5 & 0.80 & 72.8 & 35.5 & 8.2 & 0.42 & 33.0 & 14.4 & 32.4 & 0.56 & 102.5 & 54.0 \\
+GPT-4 & 16.7 & 0.93 & 30.0 & 9.4 & 13.7 & 1.10 & 20.9 & 9.9 & 31.8 & 1.64 & 32.6 & 10.4 & 34.3 & 2.00 & 28.8 & 9.2 & 45.2 & 1.19 & 63.9 & 25.0 & 9.9 & 0.44 & 38.0 & 19.1 & 76.0 & 1.29 & 104.1 & 37.9 \\
+GPT-4o & 12.5 & 0.92 & 22.7 & 6.6 & 9.1 & 0.88 & 17.5 & 7.2 & 8.0 & 0.50 & 27.2 & 14.9 & 38.5 & 2.42 & 26.8 & 9.0 & 45.9 & 1.35 & 57.3 & 21.6 & 7.4 & 0.46 & 27.4 & 12.8 & 63.7 & 1.32 & 85.2 & 29.2 \\
+Qwen2.5-72B & 7.4 & 0.59 & 21.2 & 7.0 & 14.4 & 1.14 & 21.0 & 9.8 & 37.2 & 1.82 & 34.2 & 13.4 & 34.3 & 2.00 & 28.8 & 9.3 & 39.1 & 1.07 & 61.1 & 27.0 & 11.9 & 0.57 & 35.3 & 19.1 & 87.4 & 2.18 & 70.6 & 12.5 \\
+Llama-3.1-70B & 17.4 & \textbf{1.33} & 21.9 & 7.0 & 13.9 & 1.12 & 20.8 & 9.8 & 36.0 & 1.73 & 35.0 & 15.4 & \textbf{43.9} & \textbf{2.65} & 27.9 & 9.0 & 37.5 & 0.89 & 70.8 & 29.8 & 12.8 & 0.58 & 37.1 & 16.0 & 66.5 & 1.12 & 104.8 & 46.4 \\
+DeepSeek-67B & 13.9 & 0.83 & 28.1 & 7.8 & 14.4 & 1.19 & 20.4 & 9.8 & 29.9 & 1.48 & 34.0 & 15.4 & 32.5 & 1.91 & 28.6 & 10.8 & 35.6 & 0.89 & 67.7 & 33.4 & 14.2 & 0.67 & 36.1 & 10.9 & 31.0 & 0.60 & 91.1 & 45.9 \\
+Yi-1.5-34B & \textbf{22.1} & 1.25 & 29.6 & 9.4 & 14.0 & 1.18 & 19.9 & 9.8 & 20.9 & 1.02 & 34.4 & 14.9 & 30.7 & 1.82 & 28.3 & 9.2 & 35.4 & 0.81 & 73.6 & 35.5 & 14.2 & 0.62 & 38.6 & 19.4 & 64.3 & 1.06 & 106.6 & 48.0 \\
+TradingAgents (GPT-5.5) & 4.3 & 0.32 & 28.6 & 14.2 & 3.7 & 0.42 & 21.3 & 11.4 & 5.6 & 0.42 & 28.4 & 16.2 & 12.7 & 0.91 & 27.4 & 15.7 & 18.3 & 0.68 & 62.7 & 22.3 & 4.7 & 0.22 & 31.3 & 18.2 & 34.7 & 0.83 & 91.8 & 35.7 \\
+TradingGroup (GPT-5.5) & 9.3 & 0.62 & 25.7 & 12.2 & 8.7 & 0.74 & 19.8 & 9.7 & 10.4 & 0.86 & 26.3 & 13.3 & 18.7 & 1.24 & 25.3 & 14.2 & 35.7 & 1.11 & 57.8 & 18.7 & 8.7 & 0.38 & 29.3 & 15.7 & 78.3 & 1.34 & 83.7 & 30.4 \\
+\midrule
+\textbf{TradingTeam (GPT-5.5)} & 15.7 & 1.10 & 19.8 & 8.5 & \textbf{18.9} & \textbf{1.60} & 16.4 & 6.4 & 19.8 & 1.66 & 21.3 & 11.1 & 27.9 & 1.83 & 21.2 & 11.0 & \textbf{76.4} & \textbf{1.94} & 48.3 & 14.3 & \textbf{15.5} & \textbf{0.76} & 24.7 & 12.3 & \textbf{205.3} & \textbf{2.78} & 73.8 & 25.4 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Performance on InvestorBench. Best CR and SR per ticker column are in \textbf{bold}.}
+\label{tab:ib}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l ccc ccc ccc ccc ccc ccc ccc ccc@{}}
+\toprule
+& \multicolumn{3}{c}{TSLA} & \multicolumn{3}{c}{AMZN} & \multicolumn{3}{c}{NIO} & \multicolumn{3}{c}{MSFT} & \multicolumn{3}{c}{AAPL} & \multicolumn{3}{c}{GOOG} & \multicolumn{3}{c}{NFLX} & \multicolumn{3}{c}{COIN} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}\cmidrule(lr){14-16}\cmidrule(lr){17-19}\cmidrule(lr){20-22}\cmidrule(lr){23-25}
+Methods & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD & CR$\uparrow$ & SR$\uparrow$ & MDD \\
+\midrule
+Buy \& Hold & 6.4 & 0.14 & 58.1 & 2.0 & 0.07 & 34.2 & -77.2 & -1.45 & 64.0 & 27.9 & 1.23 & 15.0 & 22.3 & 1.11 & 20.7 & 22.4 & 0.89 & 21.2 & 57.3 & 1.79 & 20.9 & -21.8 & -0.31 & 60.2 \\
+A2C & -35.6 & -0.81 & 61.5 & -12.6 & -0.44 & 37.1 & -91.9 & -1.73 & 68.9 & 21.4 & 0.96 & 21.5 & 13.8 & 0.68 & 14.2 & 8.6 & 0.34 & 21.2 & -8.2 & -0.26 & 49.6 & --- & --- & --- \\
+PPO & 1.4 & 0.03 & 49.7 & 3.9 & 0.14 & 28.1 & -72.1 & -1.35 & 62.1 & -4.8 & -0.21 & 30.9 & 14.0 & 0.70 & 22.8 & 2.4 & 0.10 & 25.2 & -33.1 & -1.05 & 33.4 & --- & --- & --- \\
+DQN & -1.3 & -0.03 & 58.1 & 11.2 & 0.40 & 31.2 & -35.4 & -0.66 & 56.9 & 27.0 & 1.22 & 21.5 & 21.1 & 1.05 & 16.1 & 20.7 & 0.82 & 21.2 & 21.8 & 0.69 & 39.7 & --- & --- & --- \\
+GA & 16.5 & 0.39 & 54.1 & -5.6 & -0.20 & 37.2 & -3.2 & -1.57 & 3.2 & -31.8 & -1.41 & 39.8 & 5.7 & 0.37 & 14.2 & -1.5 & -0.19 & 8.2 & 41.8 & 1.49 & 20.9 & 19.3 & 0.28 & 67.5 \\
+FinGPT & 1.5 & 0.04 & 42.4 & -29.8 & -1.81 & 29.7 & -5.0 & -0.12 & 37.3 & 21.5 & 1.31 & 16.5 & 20.3 & 1.16 & 16.8 & 0.2 & 0.01 & 27.0 & 11.9 & 0.47 & 20.2 & -99.6 & -1.81 & 75.0 \\
+FinMem & 34.6 & 1.55 & 15.7 & -18.0 & -0.77 & 36.8 & -48.4 & -1.18 & 64.1 & -22.0 & -1.25 & 29.4 & 12.4 & 0.99 & 11.3 & 0.3 & 0.02 & 21.5 & -10.3 & -0.48 & 27.7 & 0.8 & 0.02 & 50.4 \\
+FinAgent & 12.0 & 0.27 & 55.7 & -24.6 & -1.49 & 33.1 & 0.9 & 0.05 & 19.2 & -27.5 & -1.25 & 39.5 & 20.8 & 1.04 & 19.9 & -7.4 & -1.02 & 10.4 & 61.3 & 1.96 & 20.9 & -6.0 & -0.11 & 56.9 \\
+FinCon & 82.9 & 1.97 & 29.7 & \textbf{24.8} & 0.90 & 25.9 & 17.5 & 0.34 & 40.6 & \textbf{31.6} & \textbf{1.54} & 15.0 & \textbf{27.4} & \textbf{1.60} & 15.3 & 25.1 & 1.05 & 17.5 & 69.2 & \textbf{2.37} & 20.8 & \textbf{57.0} & 0.82 & 42.7 \\
+TradingAgents (GPT-5.5) & 15.3 & 0.65 & 35.7 & 2.7 & 0.22 & 34.8 & 10.3 & 0.35 & 42.6 & 2.7 & 0.28 & 28.7 & 1.2 & 0.12 & 40.3 & 2.7 & 0.28 & 22.7 & 5.7 & 0.55 & 24.3 & 1.6 & 0.15 & 65.3 \\
+TradingGroup (GPT-5.5) & 35.3 & 1.11 & 30.7 & 6.7 & 0.42 & 31.3 & 25.4 & 0.85 & 32.6 & 5.7 & 0.52 & 24.3 & 3.1 & 0.28 & 36.8 & 5.6 & 0.55 & 19.7 & 12.7 & 0.94 & 19.3 & 3.6 & 0.32 & 59.3 \\
+\midrule
+\textbf{TradingTeam (GPT-5.5)} & \textbf{146.5} & \textbf{2.52} & 20.4 & 22.5 & \textbf{0.94} & 26.7 & \textbf{181.0} & \textbf{2.26} & 21.1 & 31.3 & 1.42 & 17.3 & 13.2 & 0.76 & 31.5 & \textbf{37.6} & \textbf{1.37} & 13.1 & \textbf{78.9} & 2.18 & 12.6 & 37.5 & \textbf{0.93} & 50.3 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Performance on FinCon. Best CR and SR per ticker column are in \textbf{bold}.}
+\label{tab:fc}
+\end{table*}
+
+\section{Experiments}
+
+\subsection{Benchmark}
+
+\textbf{FINSABER} (FS) \citep{li2025finsaber} evaluates daily trading on 5 tickers (TSLA, NFLX, AMZN, MSFT, COIN) over 127 trading days, reporting SR (Sharpe ratio, $\uparrow$), CR (cumulative return, $\uparrow$), MDD (max drawdown), and AV (annualized volatility, $\downarrow$). We use the FINSABER variant adopted by TradingGroup~\citep{tian2025tradinggroup}.
+
+\textbf{TA-Bench} (TA) \citep{xiao2024tradingagents} evaluates signal trading on 3 tickers over 60 trading days. For the GPT-5.5 runs, we report signal-based CR, SR, and MDD.
+
+\textbf{InvestorBench} (IB) \citep{li2024investorbench} evaluates trading on 7 tickers over 150 trading days, reporting CR, SR, AV, MDD.
+
+\textbf{FinCon} (FC) \citep{yu2024fincon} evaluates trading on 8 tickers over 171 trading days, reporting CR, SR, and MDD.
+
+\textbf{StockBench} (SB) \citep{chen2025stockbench} evaluates trading on 20 Dow-30 constituents over 82 trading days, reporting RT (raw return, $\uparrow$), Sortino ratio ($\uparrow$), and MDD.
+
+
+\subsection{Baselines}
+
+We compare TradingTeam against three families of baselines: \emph{Rule} strategies, \emph{ML} models, and \emph{LLM-based financial agents}. The Rule and ML baselines follow the standard sets adopted by each benchmark. We defer their full lists and hyperparameters to the original papers. Among the LLM-based baselines, we cover the representative single-agent workflows FinMem~\citep{yu2024finmem}, FinAgent~\citep{zhang2024finagent}, and FinGPT~\citep{yang2023fingpt}, and the leading multi-agent frameworks TradingAgents~\citep{xiao2024tradingagents}, TradingGroup~\citep{tian2025tradinggroup}, and FinCon~\citep{yu2024fincon}. FinMem, TradingAgents, TradingGroup, and FinCon all update an internal memory during evaluation and use it to guide subsequent trading days: FinMem writes to a layered memory that is retrieved on later days, TradingAgents maintains a reflective memory of past trades that biases future debates, TradingGroup adds a self-reflection memory plus a synthesized experience buffer retrieved as few-shot context, and FinCon uses conceptual verbal reinforcement to update its manager-analyst hierarchy over time. TradingTeam's reflection-based evolution follows the same online, causal-only protocol as these baselines, so the head-to-head comparison is on identical footing.
+
+
+\subsection{Implementation Details}
+
+To ensure reproducibility, we follow each benchmark's original setup. TradingTeam, TradingAgents, and TradingGroup all use GPT-5.5 as the backbone LLM for a fair comparison (using the same backbone also eliminates confounds from differing training-data cutoffs across models). All GPT-5.5 calls use temperature $0$, and all other baseline results are taken from the original papers. Following previous work~\citep{yu2024finmem,tian2025tradinggroup}, the position $p_t$ on day $t$ depends only on information available at day $t{-}1$, and $f_{\mathrm{evolve}}$ operates as a strict online protocol.
+% After each trading day $t$ it consumes only the realized outcome and execution trace of days $\leq t$ to propose updates to $\mathcal{A}$ and $\mathcal{I}$.
+
+The initial agent pool $\mathcal{A}^{(0)}$ contains six commonly used specialists, namely a technical analyst, a regime analyst, a mean-reversion contrarian, a momentum analyst, a risk manager, and a volatility guard. The initial IR $\mathcal{I}^{(0)}$ contains five general-purpose primitives, including \texttt{clamp} (bound the aggregate signal to a symmetric range), \texttt{sign\_agree} (aggregate magnitudes under directional consensus), \texttt{weighted\_vote} (confidence-weighted combination), \texttt{exhaustion} (attenuate on technical exhaustion), and \texttt{regime\_gate} (pass only under a stated regime). 
+
+
+\subsection{Main Results}
+
+We evaluate TradingTeam on all five benchmarks against a wide range of Rule, ML, and LLM baselines, including TradingAgents~\citep{xiao2024tradingagents} and TradingGroup~\citep{tian2025tradinggroup} under the same GPT-5.5 setting. Figure~\ref{fig:nav} shows the return trajectories and end-of-window results.
+
+Specific numerical results are shown in Tables~\ref{tab:tg}, \ref{tab:ta}, \ref{tab:ib}, \ref{tab:fc}, and~\ref{tab:sb}. TradingTeam achieves a higher average return than every existing multi-agent trading system across the five benchmarks. This advantage comes from two innovations of TradingTeam that language-mediated multi-agent baselines lack: dynamic multi-agent instantiation composes a per-day team tailored to the current market state, and programmatic orchestration with a financial IR lifts specialist aggregation into typed operators whose logic is explicit and executable. Overall, the advantage across benchmarks highlights the effectiveness of TradingTeam.
+
+
+\begin{table}[t]
+\centering
+\small
+% \setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}l ccc@{}}
+\toprule
+Methods & RT$\uparrow$ & Sortino$\uparrow$ & MDD \\
+\midrule
+Kimi-K2 & 1.9 & 0.042 & -11.8 \\
+Qwen3-235B-Ins & 2.4 & 0.0299 & -11.2 \\
+GLM-4.5 & 2.3 & 0.0295 & -13.7 \\
+Qwen3-235B-Think & 2.5 & 0.0309 & -14.9 \\
+OpenAI-O3 & 1.9 & 0.0267 & -13.2 \\
+% Qwen3-30B-Think & 2.1 & 0.0255 & -13.5 \\
+Claude-4-Sonnet & 2.2 & 0.0245 & -14.2 \\
+DeepSeek-V3.1 & 1.1 & 0.021 & -14.1 \\
+GPT-5 & 0.3 & 0.0132 & -13.1 \\
+Qwen3-Coder & 0.2 & 0.0137 & -13.9 \\
+DeepSeek-V3 & 0.2 & 0.0144 & -14.1 \\
+Passive Baseline & 0.4 & 0.0155 & -15.2 \\
+% GPT-OSS-120B & -0.9 & 0.0156 & -14.0 \\
+% GPT-OSS-20B & -2.8 & -0.0069 & -14.4 \\
+GPT-5.5 & 1.5 & 0.0245 & -9.1 \\
+TradingAgents (GPT-5.5) & 0.9 & 0.0176 & -8.2 \\
+TradingGroup (GPT-5.5) & 1.1 & 0.0184 & -7.3 \\
+\midrule
+\textbf{TradingTeam (GPT-5.5)} & \textbf{4.77} & \textbf{0.0682} & -6.4 \\
+\bottomrule
+\end{tabular}
+\caption{Performance on StockBench.}
+\label{tab:sb}
+\end{table}
+
+
+\section{Analyses}
+
+To gain a deeper understanding of TradingTeam's advantages, we conduct a series of in-depth analyses below. Further studies are provided in the appendix.
+
+
+\subsection{Ablation Study on Multi-Agent Orchestration}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l ccccc@{}}
+\toprule
+Setting & FS & TA & IB & FC & SB \\
+\midrule
+\textbf{TradingTeam} & \textbf{57.2} & \textbf{33.0} & \textbf{54.2} & \textbf{68.6} & \textbf{4.77} \\
+\;$-$ programmatic & 35.3 & 8.6 & 33.8 & 35.0 & 2.18 \\
+\;$-$ instantiation & 45.5 & 13.0 & 41.4 & 25.4 & 2.20 \\
+\;$-$ evolution & 51.5 & 28.6 & 53.0 & 45.1 & 4.17 \\
+\;$-$ separation & 47.5 & 21.6 & 45.4 & 41.8 & 3.15 \\
+\bottomrule
+\end{tabular}
+\caption{Ablation of design choices, reporting the primary metric per benchmark (CR for FS/IB/FC, sig-CR for TA, portfolio-level RT for SB). ``\textit{$-$ separation}'': combining instantiation and orchestration into a single stage.}
+\label{tab:ablation}
+\end{table}
+
+To evaluate the contribution of each component, we ablate the design of TradingTeam on all five benchmarks. ``\textit{$-$ programmatic}'' replaces the operator layer with an LLM fusion agent, ``\textit{$-$ instantiation}'' fixes the team at design time, ``\textit{$-$ evolution}'' freezes $\mathcal{A}$ and $\mathcal{I}$ at their initial values, and ``\textit{$-$ separation}'' lets a single agent emit both team assembly and operator composition in one call, removing the explicit two-stage decomposition between $f_{\mathrm{inst}}$ and $f_{\mathrm{synth}}$. As shown in Table~\ref{tab:ablation}, removing programmatic orchestration causes the largest drop on four of five benchmarks, while removing dynamic multi-agent instantiation dominates on the heterogeneous FinCon universe, and removing reflection-based evolution causes a consistent but smaller drop that again peaks on FinCon. The ``\textit{$-$ separation}'' variant also degrades performance on every benchmark despite retaining both mechanisms, indicating that the two-stage split between the meta agent and the orchestration agent is itself a load-bearing design, since a single joint program conflates coverage decisions with computation decisions and is harder to reason over than the factored form. Together, the three components and the two-stage split between $f_{\mathrm{inst}}$ and $f_{\mathrm{synth}}$ contribute complementarily, and none can be dropped without visible regression.
+
+
+\subsection{Effectiveness of Dynamic Instantiation}
+\label{ssec:effectiveness_di}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Figures/regime_team.pdf}
+\caption{Instantiation probability of each specialist conditional on the day's market regime, aggregated across all five benchmarks. We show several commonly instantiated specialists from the evolved pool.}
+\label{fig:regime_team}
+\end{figure}
+
+To evaluate whether $f_{\mathrm{inst}}$ genuinely adapts to the day's market state, we bucket every decision point in the test period into five regime categories (trend-bull, trend-bear, chop, catalyst-day, crisis-day) using rule-based classifiers on $s_t$ and compute the conditional instantiation probability of each specialist. As shown in Figure~\ref{fig:regime_team}, team composition tracks the regime and is not uniformly sampled, with technical and momentum specialists concentrating on trend days, the event detective dominating catalyst days, and the risk-oriented specialists clustering on crisis days. This pattern confirms that $f_{\mathrm{inst}}$ conditions the team on $s_t$ instead of emitting a fixed roster, which is exactly the behavior expected of external market dynamism. It also explains why removing $f_{\mathrm{inst}}$ causes the largest ablation drop on FinCon (Table~\ref{tab:ablation}), whose eight tickers can be in different regimes on the same day. Input-driven team composition is therefore a core ingredient of TradingTeam's design.
+
+
+\subsection{Superiority of Programmatic Orchestration}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Figures/workflow_compare.pdf}
+\caption{Programmatic orchestration outperforms prompt-based multi-agent swarms on all five benchmarks. Bars report the primary average metric (CR, sig-CR, or RT).}
+\label{fig:workflow}
+\end{figure}
+
+To evaluate whether the benefit comes from programmatic orchestration and not from having more specialists, we compare TradingTeam against two multi-agent orchestration variants. Both variants share TradingTeam's backbone LLM, agent pool, and per-specialist prompts, so the only variable that changes across the three systems is how specialist outputs are coordinated into a final decision. The Prompt-based Agents Swarm\footnote{\url{https://www.kimi.com/agent-swarm}} orchestrates specialists through natural-language prompts, letting an LLM read all specialist outputs and emit a fused position. The Dynamic Workflow\footnote{\url{https://github.com/scasella/claude-dynamic-workflows-codex}} instead orchestrates specialists through LLM-generated general-purpose code that routes intermediate outputs. TradingTeam differs from both in that its orchestration is expressed as a program in a financial IR whose typed operators encode financial aggregation logic, so aggregation is neither prompt-mediated nor generic-code-mediated but domain-specific by construction. As shown in Figure~\ref{fig:workflow}, financial-IR orchestration outperforms both variants on all five benchmarks, and the gap widens as the ticker universe becomes more heterogeneous. Typed operator computation is what turns internal logic fidelity into an executable property of the aggregation itself.
+
+
+
+\section{Conclusion}
+
+In this paper, we propose TradingTeam, a multi-agent trading system that jointly addresses external market dynamism and internal logic fidelity. TradingTeam dynamically instantiates a per-day team of specialists and emits an executable program with a financial intermediate representation whose typed operators make financial aggregation logic explicit at the operator layer, further refined by a reflection-based evolution. Promising results on five financial benchmarks demonstrate that TradingTeam is a step towards autonomous, logic-consistent financial trading with LLM-based agents.
+
+\section*{Acknowledgments}
+This work was partially supported by the National Natural Science Foundation of China (Grant No. 62606531), the Scientific Research Innovation Capability Support Project for Young Faculty (Grant No. SRICSPYF-ZY2025001), the National Natural Science Foundation of China (Grant Nos. 62436010, 62441230).
+
+\bibliography{aaai2027}
+
+\clearpage
+\appendix
+\section{Baselines Details}
+\label{sec:baseline_details}
+
+For the GPT-5.5 comparison, TradingAgents, TradingGroup, and TradingTeam share the same backbone LLM, temperature, per-specialist prompts, and per-day data access budget summarized in Table~\ref{tab:controlled_setup}. In particular, no day-$t$ close price, day-$t$ realized return, day-$t$ high / low, day-$t$ news article, or day-$t$ macro release enters the prompt used to produce $p_t$, and the prompt never discloses the benchmark name, the ticker universe, or the test-window boundaries. These controls apply to the GPT-5.5 runs of these three systems in Tables~\ref{tab:tg},~\ref{tab:ta},~\ref{tab:ib},~\ref{tab:fc}, and~\ref{tab:sb}.
+
+\begin{table*}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l cc l l l l l@{}}
+\toprule
+Method & Backbone & Temp. & Prices (OHLCV) & News & Fundamentals & Macro / policy & Options-implied vol. \\
+\midrule
+TradingAgents & GPT-5.5 & $0$ & Close of $t-1$ & Before day $t$ & Last filing before $t$ & Last release before $t$ & Day $t-1$ snapshot \\
+TradingGroup  & GPT-5.5 & $0$ & Close of $t-1$ & Before day $t$ & Last filing before $t$ & Last release before $t$ & Day $t-1$ snapshot \\
+\textbf{TradingTeam} & GPT-5.5 & $0$ & Close of $t-1$ & Before day $t$ & Last filing before $t$ & Last release before $t$ & Day $t-1$ snapshot \\
+\bottomrule
+\end{tabular}
+\caption{Controlled setup shared by the GPT-5.5 runs of TradingAgents, TradingGroup, and TradingTeam. The table lists the model, decoding temperature, and input cutoffs for the decision $p_t$.}
+\label{tab:controlled_setup}
+\end{table*}\section{Introduction to Trading Metrics}
+
+The five benchmarks in the main text report a mix of \emph{return}, \emph{risk-adjusted return}, and \emph{risk} metrics. We briefly review each metric's definition and financial interpretation below.
+
+\textbf{Cumulative Return (CR, \%, $\uparrow$).} We follow each benchmark's own definition instead of imposing a single unified formula. On \emph{FINSABER} and \emph{InvestorBench}, CR is the portfolio-level percentage change from a fixed initial capital, $\mathrm{CR} = (V_T - V_0)/V_0 \times 100$. On \emph{FinCon}, CR is instead the sum of position-weighted daily log returns over the test window, i.e., $\mathrm{CR} = 100\sum_t \tfrac{p_t}{100}\, \log(P_{t+1}/P_t)$, where $p_t$ is the signed position at day $t$ (divided by $100$ to convert to a fractional exposure) and $P_t$ is the close price. \textbf{Signal-based CR (sig-CR, \%, $\uparrow$)} is reported by TA-Bench and equals the exponentiated sum of signal-weighted daily log returns, $\mathrm{sig\text{-}CR} = 100\!\left(\exp\!\left(\sum_t \tfrac{\hat{y}_t}{100}\,\log(P_{t+1}/P_t)\right) - 1\right)$, where $\hat{y}_t$ is the directional signal at day $t$ (again divided by $100$ to convert to a fractional exposure), measuring the pure directional accuracy of the signal without an execution overlay. \textbf{Total Return (RT, \%, $\uparrow$)} on StockBench is the final return of the whole 20-ticker portfolio evaluated by the benchmark's official protocol; it is a single portfolio-level number, not an average across individual tickers.
+
+\textbf{Sharpe Ratio (SR, $\uparrow$)} annualizes the ratio of mean daily excess return to its standard deviation and captures how much return the strategy earns per unit of \emph{total} volatility, so a higher SR indicates that gains are less noisy and thus more repeatable. \textbf{Sortino Ratio ($\uparrow$)} on StockBench replaces the standard deviation with the standard deviation of negative daily returns only, so it penalizes downside volatility and rewards strategies that keep drawdowns shallow while allowing upside variance.
+
+\textbf{Maximum Drawdown (MDD, \%, $\downarrow$)} is the largest peak-to-trough loss over the test window and captures the worst-case unrealized loss an investor would have to tolerate before recovery, so a small MDD indicates that the strategy avoids catastrophic drawdown episodes. Sign conventions for MDD vary across benchmarks (some report it as a signed drawdown, others as a positive loss magnitude), and each result table follows the convention of its source benchmark. \textbf{Annualized Volatility (AV, \%, $\downarrow$)} is the standard deviation of daily returns times $\sqrt{252}$ and measures the raw dispersion of the return stream, so excessive AV means the strategy is unstable regardless of profit sign. \textbf{Downside Deviation (\%, $\downarrow$)} is the standard deviation of \emph{negative} daily returns times $\sqrt{252}$, and unlike AV, downside deviation treats only losses as risk and is the denominator of the Sortino ratio.
+
+
+\section{Additional Analyses}
+
+\subsection{Contribution of IR Primitives}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}l cccccc@{}}
+\toprule
+Removed & FS & TA & IB & FC & SB & $\Delta_{\mathrm{avg}}$ \\
+\midrule
+Full IR & 57.2 & 33.0 & 54.2 & 68.6 & 4.77 & --- \\
+\midrule
+$-$ \texttt{sign\_agree} & 45.3 & 15.4 & 47.1 & 40.2 & 3.10 & $-13.3$ \\
+$-$ \texttt{earn\_guard} & 52.7 & 31.2 & 53.6 & 62.7 & 4.42 & $-2.6$ \\
+$-$ \texttt{exhaustion} & 51.6 & 29.3 & 51.0 & 57.9 & 4.55 & $-4.7$ \\
+$-$ \texttt{regime\_gate} & 53.8 & 30.4 & 52.5 & 55.2 & 4.31 & $-4.3$ \\
+$-$ \texttt{clamp} & 53.1 & 28.4 & 49.8 & 60.2 & 4.15 & $-4.4$ \\
+$-$ \texttt{trend\_lock} & 50.3 & 31.3 & 50.6 & 61.4 & 4.28 & $-4.0$ \\
+$-$ \texttt{weighted\_vote} & 54.5 & 32.0 & 53.1 & 65.3 & 4.60 & $-1.7$ \\
+\bottomrule
+\end{tabular}
+\caption{Leave-one-out ablation of seven representative IR primitives from the evolved primitive set. Each cell reports the primary metric per benchmark (CR for FS/IB/FC, sig-CR for TA, portfolio-level RT for SB). $\Delta_{\mathrm{avg}}$ is the average drop across the five benchmarks.}
+\label{tab:ir_ablation}
+\end{table}
+
+To evaluate the contribution of individual IR primitives, we conduct a leave-one-out ablation on seven representative primitives from the evolved IR $\mathcal{I}^{\star}$. As shown in Table~\ref{tab:ir_ablation}, \texttt{sign\_agree} carries the largest average drop and drops FinCon most sharply, while the remaining primitives contribute unevenly, with the largest drops falling on benchmarks whose test windows pack the most regime shifts and earnings cycles. The load is thus carried by a small universal core of \texttt{sign\_agree} and \texttt{clamp} together with a handful of scenario-specialized primitives, showing that a typed IR beats a monolithic aggregator for encoding financial aggregation logic.
+
+
+% \subsection{Transferability of Financial Logic}
+
+% \begin{figure}[t]
+% \centering
+% \includegraphics[width=0.85\columnwidth]{Figures/transfer.pdf}
+% \caption{Fraction of full-evolution performance preserved when the evolved pool $\mathcal{A}^{\star}$ and IR $\mathcal{I}^{\star}$ are transferred from a source benchmark (rows) to a target benchmark (columns) without any further evolution. On-diagonal cells are $1.00$ by definition. In-family transfers (e.g., FS $\leftrightarrow$ IB, TA $\leftrightarrow$ FC) are the strongest off-diagonal pairs, while StockBench is the most independent target.}
+% \label{fig:transfer}
+% \end{figure}
+
+% To evaluate whether the evolved financial logic is universal or benchmark-specific, we freeze $\mathcal{A}^{\star}$ and $\mathcal{I}^{\star}$ produced by $f_{\mathrm{evolve}}$ on one benchmark and directly rerun the pipeline on a different benchmark without further evolution, reporting the fraction of full-evolution performance preserved. As shown in Figure~\ref{fig:transfer}, in-family transfers (e.g., FS $\leftrightarrow$ IB, TA $\leftrightarrow$ FC) preserve substantially more performance than cross-family transfers, and StockBench is the most independent target. A substantial part of the evolved financial logic is thus universal across in-family benchmarks and not a benchmark-specific hack, so reflection-based evolution grows genuinely reusable financial abstractions without overfitting to any single test setup.
+
+
+\subsection{Effect of Team Size}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{Figures/team_size.pdf}
+\caption{Performance rises steeply from $k=1$ to $k=3$ and saturates by $k=4$--$5$ on all five benchmarks. The plateau starts earlier on TA-Bench and later on FinCon, consistent with the heterogeneity of each ticker universe.}
+\label{fig:teamsize}
+\end{figure}
+
+To evaluate the effect of team size, we constrain the instantiation function to emit teams of a fixed size $k \in \{1, 2, 3, 4, 5\}$ and rerun the pipeline. As shown in Figure~\ref{fig:teamsize}, performance rises steeply until $k=3$ and saturates by $k=4$--$5$ on every benchmark, with the plateau starting earlier on homogeneous ticker universes and later on heterogeneous ones. Adding specialists is thus valuable only up to coverage of the day's regime, and dynamic multi-agent instantiation captures this by picking a small subset of the pool instead of firing every specialist every day.
+
+
+\subsection{Effect of Evolution}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{Figures/evolution.pdf}
+\caption{Agent pool $|\mathcal{A}|$ and IR primitive set $|\mathcal{I}|$ sizes on FinCon, plotted against the cumulative number of past trace days $\mathcal{T}_{1:t}$ that $f_{\mathrm{evolve}}$ has consumed.}
+\label{fig:evolution}
+\end{figure}
+
+To evaluate the behavior of $f_{\mathrm{evolve}}$, we track the sizes of the agent pool and the IR primitive set on FinCon (the longest test window at 171 trading days) as $f_{\mathrm{evolve}}$ consumes more past trace days $\mathcal{T}_{1:t}$. In Figure~\ref{fig:evolution}, the agent pool grows from 6 to 11 over the plotted period. The IR primitive set grows from 5 to 7 and stays at 7 in the last two observations. For example, an event detective is added after macro-event days are mis-served by the initial pool, and a sector-rotation specialist is added after intra-portfolio sub-regime confusion on FinCon.
+
+
+\subsection{Specialist Complementarity}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{Figures/complement.pdf}
+\caption{Pearson correlation of daily magnitude outputs across the five most frequently instantiated specialists. Most pairs sit within $|r| < 0.5$, indicating complementary and not redundant behavior. The only high-magnitude pairs correspond to expected finance semantics, such as the alignment between Technical and Momentum and the opposition between Mean-Reversion and Momentum.}
+\label{fig:complement}
+\end{figure}
+
+To evaluate whether the team assembled by $f_{\mathrm{inst}}$ contains genuinely complementary specialists and not copies of a single strategy, we compute the pairwise Pearson correlation of daily magnitude outputs across the five most frequently instantiated specialists on the full test set. As shown in Figure~\ref{fig:complement}, most specialist pairs remain weakly correlated, and the few high-magnitude pairs correspond to expected finance semantics such as an alignment between Technical and Momentum and an opposition between Mean-Reversion and Momentum. Specialists in the same team thus contribute distinct views, closely mirroring the diverse experts a human financial team would assemble. This complementarity also explains why the \texttt{sign\_agree} primitive is the most load-bearing in Table~\ref{tab:ir_ablation}. With mostly uncorrelated specialists, directional consensus carries genuine information, which is precisely what the typed \texttt{sign\_agree} operator is built to extract.
+
+
+%% A.6 Adaptive Program Complexity — commented out (redundant with daily_dag / regime story).
+%\subsection{Adaptive Program Complexity}
+%
+%\begin{figure}[t]
+%\centering
+%\includegraphics[width=0.95\columnwidth]{Figures/complexity.pdf}
+%\caption{Program size $|\mathcal{N}_t|$ and operator node ratio, bucketed by the realized volatility quintile of the trading day. Both grow with the difficulty of the day, showing that $\mathrm{Program}_t$ is regenerated with adaptive complexity instead of a fixed structure.}
+%\label{fig:complexity}
+%\end{figure}
+%
+%To evaluate whether $\mathrm{Program}_t$ adapts in complexity to the difficulty of the day, we sort every decision point by its realized daily volatility into five quintiles and compute the mean program size and operator-node ratio in each bucket. As shown in Figure~\ref{fig:complexity}, both program size and operator-node ratio rise monotonically with volatility. The results show that $f_{\mathrm{synth}}$ deploys both more specialists and a higher proportion of deterministic guards on more difficult days, which validates our design of letting dynamic multi-agent instantiation and programmatic orchestration co-scale with external market dynamism instead of allocating a fixed reasoning budget per day.
+
+
+%% A.7 Program Reuse across Days — commented out (cache-hit framing is speculative future-work).
+%\subsection{Program Reuse across Days}
+%\label{ssec:reuse}
+%
+%\begin{figure}[t]
+%\centering
+%\includegraphics[width=0.95\columnwidth]{Figures/reuse.pdf}
+%\caption{Program structural reuse rate bucketed by market regime. Two programs are considered reused when their DAG structure and primitive sequence are identical (up to leaf constants). Stable regimes yield high reuse. Catalyst and crisis regimes force $f_{\mathrm{synth}}$ to re-synthesize per day.}
+%\label{fig:reuse}
+%\end{figure}
+%
+%To evaluate the structural diversity of the emitted programs, we compute the fraction of days on which $\mathrm{Program}_t$ is structurally equivalent to a previously seen program (identical DAG shape and primitive sequence, ignoring leaf constants), bucketed by market regime. As shown in Figure~\ref{fig:reuse}, structural equivalence is high on stable regimes and drops sharply on catalyst and crisis regimes. The results show that $f_{\mathrm{synth}}$ re-derives similar programs from similar states in stable regimes and emits genuinely new DAG shapes in volatile regimes, which validates our design of regenerating $\mathrm{Program}_t$ per day to track external market dynamism instead of following a fixed workflow. This regime-dependent structure also exposes a natural cache-hit opportunity that a future implementation could exploit.
+
+
+\subsection{Visualization of Daily Teams}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth,keepaspectratio]{Figures/daily_dag.pdf}
+\caption{The team $G_t$ and program $\mathrm{Program}_t$ emitted by TradingTeam vary day-by-day across the StockBench MSFT test window. Each panel is one trading day, with the header showing date, close price, daily \% return, and the final position (top-right badge). Nodes fall into three semantic categories: \emph{Agent} (specialists instantiated by $f_{\mathrm{inst}}$, either initial or evolved), \emph{Programmatic Operator} (deterministic aggregators emitted by $f_{\mathrm{synth}}$), and \emph{Decision} (the Buy/Sell/Hold action read from the program's output node).}
+\label{fig:daily_dag}
+\end{figure*}
+
+To provide a per-day view of the dynamic-instantiation mechanism, we visualize every trading day of the StockBench MSFT test window in Figure~\ref{fig:daily_dag}, plotting the full \emph{Agent}, \emph{Programmatic Operator}, and \emph{Decision} nodes actually emitted on each of the 82 trading days. The panels show that both the instantiated team and the emitted program vary from day to day, so quiet days invoke a small team routed through a single operator, while volatile days scale up the team and insert additional operator nodes. The per-day variation observed in aggregate statistics (Figure~\ref{fig:regime_team}) thus also holds at the individual-trading-day level, confirming that both team composition and program structure are regenerated at every decision point instead of being reused across days.
+
+\subsection{Case Study}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/case_tsla.pdf}
+\caption{TSLA on FinCon. Four decision points spanning an initial selloff, a rebound, a subsequent pullback, and a late-window re-entry. Each callout shows the specialists $f_{\mathrm{inst}}$ instantiates, the operators $f_{\mathrm{synth}}$ emits, and the resulting position $p_t$, with ending CR $+146.5\%$ vs.\ $+6.4\%$ Buy \& Hold.}
+\label{fig:case_tsla}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/case_tsla_ib.pdf}
+\caption{GOOGL on TA-Bench. Four signal-level turning points over the test window. Momentum and technical specialists hold the signal at $+100$ through the January rally, \texttt{regime\_gate} at the late-Jan peak flips the signal fully from $+100$ to $-100$, \texttt{exhaustion} + mean-reversion two days later covers the short and flips back to $+100$, and \texttt{exhaustion} + \texttt{sign\_agree} at the February correction bottom re-enters $+100$ into the March recovery. Ending signal-based CR $+45.65\%$.}
+\label{fig:case_tsla_ib}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/case_coin.pdf}
+\caption{NIO on FinCon. Four turning points where the program flips direction. TradingTeam captures $+181.0\%$ CR (vs.\ $-77.2\%$ Buy \& Hold) by shorting each down leg and going long at each recovery, using \texttt{sign\_agree}, \texttt{regime\_gate}, and \texttt{exhaustion} to trigger the flips.}
+\label{fig:case_coin}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/case_nio_ib.pdf}
+\caption{NIO on InvestorBench. Four turning points on the Chinese-EV bubble and its subsequent correction. Sector-rotation + momentum drive the initial rally scale-in, \texttt{regime\_gate} + risk manager trim at the bubble peak, \texttt{exhaustion} + event detective trigger the bottom re-add, and volatility-threshold trims at the final recovery peak. Ending CR $+205.3\%$ vs.\ $+52.2\%$ Buy \& Hold.}
+\label{fig:case_nio_ib}
+\end{figure*}
+
+To provide a per-day view of how the three components interact on real trading days, we present four representative (ticker, benchmark) pairs from the test set (Figures~\ref{fig:case_tsla},~\ref{fig:case_tsla_ib},~\ref{fig:case_coin},~\ref{fig:case_nio_ib}), spanning three benchmarks with distinct action-space and regime-structure characteristics (FinCon, TA-Bench, InvestorBench).
+
+\textbf{TSLA on FinCon (Figure~\ref{fig:case_tsla}).}\quad Over a window that packs a major selloff, a Q1 rally, a spring pullback, and a late-window recovery, the turning points are triggered by a coordinated hand-off between the three components and not a single primitive. On Day 0, the test window opens from flat; a bearish consensus from macro, event, and risk specialists (from information through the prior close) routes through \texttt{sign\_agree}$(-)$ and \texttt{clamp}$(-100, 0)$ to open a $-70$ short, and the position ramps toward $-100$ over subsequent days to capture the \$241$\to$\$113 down leg. On Day 64, prior-day signals from event, mean-reversion, and momentum specialists route through \texttt{exhaustion} and \texttt{sign\_agree}$(+)$ to flip the position from $-100$ to $+100$; the day settles at \$113, which retrospectively marks the cycle bottom and launches the Q1 rally. On Day 100, the risk manager and volatility guard flag rising volatility (from information through the prior close) and \texttt{regime\_gate} trims the long from $+100$ to $+60$ ahead of the March pullback. On Day 156, momentum and technical specialists concur under \texttt{trend\_lock} and TradingTeam rebuilds the long from $+55$ to $+100$ into the rally that carries the price from \$180 to \$244. Each transition is thus produced by a specific $(G_t, \mathrm{Program}_t)$ pair whose composition changes with the regime, and dynamic multi-agent instantiation and typed operator aggregation act together as the trigger.
+
+\textbf{GOOGL on TA-Bench (Figure~\ref{fig:case_tsla_ib}).}\quad On the signal-trading window that contains an early rally, a peak pullback, and a subsequent correction, TradingTeam emits a directional signal that flips fully at each regime shift. On Day 10, momentum and technical specialists concur under \texttt{trend\_lock} and hold the signal at $+100$; the day settles at \$141 in the ongoing January rally. On Day 19, prior-day volatility spikes bring in the risk manager and \texttt{regime\_gate} flips the signal from $+100$ to $-100$; the day settles at \$151, which retrospectively marks the late-January peak. On Day 21, \texttt{exhaustion} together with mean-reversion fires (from information through Day 20's close) and \texttt{sign\_agree}$(+)$ flips the signal back to $+100$; the day settles at \$141. On Day 42, the same primitive combination fires and swings the signal from $-100$ to $+100$; the day settles at \$133, which retrospectively marks the February correction low, and TradingTeam rides the recovery into March. Every polarity change is realized by a typed operator on inspectable intermediate values, showing that the mechanism generalizes from prolonged selloffs on FinCon TSLA to sharp pullback-and-recovery dynamics on a shorter window.
+
+\textbf{NIO on FinCon (Figure~\ref{fig:case_coin}).}\quad On FinCon, NIO trends down through most of the window and Buy \& Hold under the benchmark's execution protocol returns $-77.2\%$, so directional accuracy matters more than exposure sizing. TradingTeam's program flips direction at each major regime shift. On Day 20, sector-rotation, event-detective, momentum, and mean-reversion specialists concur under \texttt{exhaustion} and \texttt{sign\_agree}$(+)$ to flip from $-100$ to $+100$; the day settles at \$9.49 in the FTX-panic aftermath. On Day 87, macro and volatility specialists concur under \texttt{regime\_gate} and \texttt{sign\_agree}$(-)$ to flip from $+73$ to $-100$; the day settles at \$10.47 and TradingTeam captures the ensuing \$10.5$\to$\$8.5 leg. On Day 107, mean-reversion and event-detective specialists fire under \texttt{exhaustion} and flip from $-100$ to $+100$; the day settles at \$8.51 as the March rebound begins. On Day 134, volatility and macro specialists concur under \texttt{regime\_gate} and flip back from $+100$ to $-100$; the day settles at \$8.79 and TradingTeam captures the late-window down leg. The resulting $+181.0\%$ CR shows that under a benchmark that rewards direction and not passive exposure, the typed program layer synthesizes a bidirectional strategy that turns a large negative Buy \& Hold outcome into a large positive return.
+
+\textbf{NIO on InvestorBench (Figure~\ref{fig:case_nio_ib}).}\quad Over the 150-day window on InvestorBench, TradingTeam manages NIO's long-only position through the Chinese-EV rally, the November peak, the December correction, and the April recovery. On Day 16, sector-rotation and momentum specialists concur under \texttt{sign\_agree}$(+)$ (from information through Day 15's close) and open a full $+100$ long from flat; the day settles at \$27 in the Chinese-EV rally. On Day 37, \texttt{regime\_gate} together with the risk manager triggers a Sell that trims from $+100$ to $+60$; the day settles at \$55, which retrospectively marks the November peak. On Day 60, \texttt{exhaustion} and mean-reversion fire and open a fresh $+100$ long from flat; the day settles at \$44 as the December correction bottoms. On Day 141, volatility and risk specialists concur under \texttt{regime\_gate} and TradingTeam trims from $+100$ to $0$; the day settles at \$43 ahead of the May consolidation. The three-tier pipeline of specialist agents, typed operators, and a final decision thus applies unchanged to a highly heterogeneous ticker under a restricted long-only action space, showing that the mechanism scales down to conservative protocols without any modification.
+
+Across these four cases, every action taken by TradingTeam is a typed operator output that traces back to the specialist and primitive that produced it. The intermediate values ($s_t$, $G_t$, $\mathrm{Program}_t$, $p_t$) can be inspected at each step, giving daily trading decisions a three-tier structure of specialists, typed operators, and a final decision.
+
+\end{document}
